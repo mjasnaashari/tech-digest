@@ -13,6 +13,12 @@ chmod +x tech_digest.sh
 ```
 This generates `tech_digest_prompt.txt` (and copies it to your clipboard if supported). Paste or upload it into Gemini or Claude and send.
 
+## Global CLI
+```bash
+sudo ln -sf "$(pwd)/tech_digest.sh" /usr/local/bin/tech-digest
+```
+Output saves to your current directory (`$PWD`). Set `export DIGEST_OUT="$HOME/tech_digest_prompt.txt"` in `~/.zshrc` or `~/.bashrc` for one central file, or use `-o <path>`.
+
 ## Common Options
 | Flag | Default | Description |
 | :--- | :--- | :--- |
