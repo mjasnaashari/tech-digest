@@ -37,6 +37,9 @@ Run `./tech_digest.sh --help` for all flags.
 
 ## Examples
 ```bash
+# Fetch all posts in the window (heavy input, still brief 20-item output)
+tech-digest --max-pages 10 --max-posts 999999 --max-chars 999999
+
 # Last 3 days, max 15 items, slightly more detail
 ./tech_digest.sh -d 3 -m 15 --detail short
 
