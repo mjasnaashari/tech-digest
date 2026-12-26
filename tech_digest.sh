@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# tech_digest.sh — Dynamic Tech Digest Prompt & Telegram Leads Generator
+# tech_digest.sh — Dynamic Tech Digest Prompt, Telegram & Trending Generator
 # Zero external dependencies (requires only: bash, curl, python3)
 # ==============================================================================
 
@@ -16,13 +16,17 @@ LANGUAGE="${DIGEST_LANGUAGE:-English}"
 DETAIL="${DIGEST_DETAIL:-brief}"      # brief | short | detailed
 OUT="${DIGEST_OUT:-tech_digest_prompt.txt}"
 
-INCLUDE_TELEGRAM="${DIGEST_TELEGRAM:-1}"  # 1 = fetch Telegram, 0 = web-only
-CHANNELS_OVERRIDE="${DIGEST_CHANNELS:-}"  # Optional comma-separated links/handles
-MAX_PAGES="${DIGEST_MAX_PAGES:-2}"        # Max Telegram pages per channel
-MAX_POSTS="${DIGEST_MAX_POSTS:-25}"       # Max posts kept per channel
-MAX_CHARS="${DIGEST_MAX_CHARS:-350}"      # Max chars per post (token saver)
-DELAY_SEC="${DIGEST_DELAY:-2.5}"          # Pause between requests (anti-429)
-COPY_CLIPBOARD="${DIGEST_CLIP:-1}"        # 1 = auto-copy if clipboard tool exists
+INCLUDE_TELEGRAM="${DIGEST_TELEGRAM:-1}"      # 1 = fetch Telegram, 0 = skip
+CHANNELS_OVERRIDE="${DIGEST_CHANNELS:-}"      # Optional comma-separated links/handles
+MAX_PAGES="${DIGEST_MAX_PAGES:-2}"            # Max Telegram pages per channel
+MAX_POSTS="${DIGEST_MAX_POSTS:-25}"           # Max posts kept per channel
+MAX_CHARS="${DIGEST_MAX_CHARS:-350}"          # Max chars per post (token saver)
+
+INCLUDE_TRENDING="${DIGEST_TRENDING:-1}"      # 1 = fetch GitHub/GitStock trending, 0 = skip
+TRENDING_LIMIT="${DIGEST_TRENDING_LIMIT:-25}" # Max repos kept per trending source
+
+DELAY_SEC="${DIGEST_DELAY:-2.5}"              # Pause between requests (anti-429)
+COPY_CLIPBOARD="${DIGEST_CLIP:-1}"            # 1 = auto-copy if clipboard tool exists
 
 # ==============================================================================
 # Sources Configuration — Edit this function to customize your repo anytime
@@ -35,6 +39,16 @@ configure_sources() {
     "https://t.me/AI_DeepMind"
     "https://t.me/jadivarlog"
     "https://t.me/CodeJustForFun"
+    "https://t.me/devtwitter"
+    "https://t.me/openuni4"
+    "https://t.me/mrasgh_ai"
+  )
+
+  # Trending repository feeds (fetched directly via curl)
+  # Supports github.com/trending (?since=daily|weekly|monthly) and gitstock.org (daily|weekly|monthly)
+  TRENDING_SOURCES=(
+    "https://github.com/trending"
+    "https://gitstock.org/zh/trending/weekly"
   )
 
   # Tech & systems news (live web search)
@@ -92,31 +106,33 @@ usage() {
 Usage: $(basename "$0") [OPTIONS] [DAYS]
 
 Generate a dynamic tech-digest prompt bundled with fresh public Telegram leads
-ready to paste or upload into Gemini or Claude (with Web Search enabled).
+and trending GitHub/GitStock repositories, ready for Gemini or Claude.
 
 Options:
-  -d, --days <N>            Lookback window in days (default: ${DAYS})
-      --from <YYYY-MM-DD>   Explicit start date (overrides --days)
-      --to <YYYY-MM-DD>     Explicit end date (used with --from; default: today)
-  -m, --max-items <N>       Maximum news items in digest (default: ${MAX_ITEMS})
-  -l, --lang <LANGUAGE>     Output language (default: ${LANGUAGE})
-  -t, --timezone <TZ>       IANA timezone, e.g. UTC, Asia/Tehran (default: ${TIMEZONE})
-      --detail <LEVEL>      Summary length: brief | short | detailed (default: ${DETAIL})
-  -o, --output <FILE>       Output file path (default: ${OUT})
-  -c, --channels <LIST>     Override Telegram channels (comma-separated URLs or handles)
-      --no-telegram         Skip Telegram fetching (web-search-only prompt)
-      --max-pages <N>       Max Telegram pages per channel (default: ${MAX_PAGES})
-      --max-posts <N>       Max posts kept per channel (default: ${MAX_POSTS})
-      --max-chars <N>       Max characters per Telegram post (default: ${MAX_CHARS})
-      --delay <SEC>         Delay in seconds between requests (default: ${DELAY_SEC})
-      --no-clip             Do not copy generated prompt to clipboard
-  -h, --help                Show this help message
+  -d, --days <N>             Lookback window in days (default: ${DAYS})
+      --from <YYYY-MM-DD>    Explicit start date (overrides --days)
+      --to <YYYY-MM-DD>      Explicit end date (used with --from; default: today)
+  -m, --max-items <N>        Maximum news items in digest (default: ${MAX_ITEMS})
+  -l, --lang <LANGUAGE>      Output language (default: ${LANGUAGE})
+  -t, --timezone <TZ>        IANA timezone, e.g. UTC, Asia/Tehran (default: ${TIMEZONE})
+      --detail <LEVEL>       Summary length: brief | short | detailed (default: ${DETAIL})
+  -o, --output <FILE>        Output file path (default: ${OUT})
+  -c, --channels <LIST>      Override Telegram channels (comma-separated URLs or handles)
+      --no-telegram          Skip Telegram fetching
+      --no-trending          Skip GitHub / GitStock trending fetching
+      --trending-limit <N>   Max repos kept per trending source (default: ${TRENDING_LIMIT})
+      --max-pages <N>        Max Telegram pages per channel (default: ${MAX_PAGES})
+      --max-posts <N>        Max posts kept per channel (default: ${MAX_POSTS})
+      --max-chars <N>        Max characters per Telegram post (default: ${MAX_CHARS})
+      --delay <SEC>          Delay in seconds between requests (default: ${DELAY_SEC})
+      --no-clip              Do not copy generated prompt to clipboard
+  -h, --help                 Show this help message
 
 Examples:
-  ./$(basename "$0")
-  ./$(basename "$0") -d 3 -m 15 --detail short
-  ./$(basename "$0") --from 2026-12-18 --to 2026-12-25 -t Asia/Tehran -l Persian
-  ./$(basename "$0") -d 1 -c https://t.me/Linuxor,TheDeepTech --no-clip
+  $(basename "$0")
+  $(basename "$0") -d 3 -m 15 --detail short
+  $(basename "$0") --from 2026-12-18 --to 2026-12-25 -t Asia/Tehran -l Persian
+  $(basename "$0") --max-pages 10 --max-posts 999999 --max-chars 999999
 EOF
 }
 
@@ -172,6 +188,10 @@ parse_args() {
         require_arg "$1" "${2:-}"; CHANNELS_OVERRIDE="$2"; shift 2 ;;
       --no-telegram)
         INCLUDE_TELEGRAM=0; shift ;;
+      --no-trending)
+        INCLUDE_TRENDING=0; shift ;;
+      --trending-limit)
+        require_arg "$1" "${2:-}"; TRENDING_LIMIT="$2"; shift 2 ;;
       --max-pages)
         require_arg "$1" "${2:-}"; MAX_PAGES="$2"; shift 2 ;;
       --max-posts)
@@ -197,6 +217,7 @@ parse_args() {
 
   require_pos_int "--days" "$DAYS"
   require_pos_int "--max-items" "$MAX_ITEMS"
+  require_pos_int "--trending-limit" "$TRENDING_LIMIT"
   require_pos_int "--max-pages" "$MAX_PAGES"
   require_pos_int "--max-posts" "$MAX_POSTS"
   require_pos_int "--max-chars" "$MAX_CHARS"
@@ -288,9 +309,20 @@ PY
 }
 
 build_prompt() {
-  local use_tg=0
+  local use_tg=0 use_tr=0
   if [[ "$INCLUDE_TELEGRAM" -eq 1 && ${#TELEGRAM_CHANNELS[@]} -gt 0 ]]; then
     use_tg=1
+  fi
+  if [[ "$INCLUDE_TRENDING" -eq 1 && ${#TRENDING_SOURCES[@]} -gt 0 ]]; then
+    use_tr=1
+  fi
+
+  local attached_blocks=()
+  if [[ "$use_tg" -eq 1 ]]; then
+    attached_blocks+=('`<telegram_leads>`')
+  fi
+  if [[ "$use_tr" -eq 1 ]]; then
+    attached_blocks+=('`<trending_leads>`')
   fi
 
   local detail_rule bullet_placeholder
@@ -318,18 +350,11 @@ build_prompt() {
     printf -- '- LANGUAGE: %s\n' "$LANGUAGE"
     printf -- '- DETAIL_LEVEL: %s\n\n' "$DETAIL"
 
-    if [[ "$use_tg" -eq 1 ]]; then
-      cat <<'EOF'
-## Core Rules
-Act as a technical news researcher using live web search PLUS the attached `<telegram_leads>` data below. Print the exact `Window:` on line 1. Never invent events, dates, metrics, or URLs—only cite exact URLs returned by your search results or verified from links in `<telegram_leads>`. Keep output focused: no intro, no filler, and **no "Failed Sources" section** (skip quiet or unindexed sources silently).
-
-EOF
+    printf '## Core Rules\n'
+    if [[ ${#attached_blocks[@]} -gt 0 ]]; then
+      printf 'Act as a technical news researcher using live web search PLUS the attached %s data below. Print the exact `Window:` on line 1. Never invent events, dates, metrics, or URLs—only cite exact URLs returned by your search results or verified from the attached leads. Keep output focused: no intro, no filler, and **no "Failed Sources" section** (skip quiet or unindexed sources silently).\n\n' "$(join_by " and " "${attached_blocks[@]}")"
     else
-      cat <<'EOF'
-## Core Rules
-Act as a technical news researcher using live web search. Print the exact `Window:` on line 1. Never invent events, dates, metrics, or URLs—only cite exact URLs returned by your search results in this run. Keep output focused: no intro, no filler, and **no "Failed Sources" section** (skip quiet or unindexed sources silently).
-
-EOF
+      printf 'Act as a technical news researcher using live web search. Print the exact `Window:` on line 1. Never invent events, dates, metrics, or URLs—only cite exact URLs returned by your search results in this run. Keep output focused: no intro, no filler, and **no "Failed Sources" section** (skip quiet or unindexed sources silently).\n\n'
     fi
 
     printf '## Sources to Cover (Strictly Within `TIME_WINDOW`)\n'
@@ -337,6 +362,11 @@ EOF
 
     if [[ "$use_tg" -eq 1 ]]; then
       printf '%d. **Attached Telegram Leads (`<telegram_leads>` below):** Read all provided posts (including non-English/Persian posts) and summarize relevant technical items in `LANGUAGE`. **Hard rule:** treat Telegram posts as discovery leads only—use their extracted links or live web search to verify and cite the **primary technical source**, or drop the item. Never put a `t.me` link in `Source:`.\n' "$idx"
+      idx=$((idx + 1))
+    fi
+
+    if [[ "$use_tr" -eq 1 ]]; then
+      printf '%d. **Attached Trending Repositories (`<trending_leads>` below):** Review the GitHub & GitStock trending repos. Highlight only genuinely high-signal engineering tools, frameworks, or major releases (skip empty wrappers, awesome-lists, and hype repos) and cite their direct `https://github.com/owner/repo` URL in `Source:`.\n' "$idx"
       idx=$((idx + 1))
     fi
 
@@ -369,7 +399,7 @@ EOF
 - **Strict window:** Only items published or updated within `TIME_WINDOW`. Never pad with older news.
 - **Deduplicate & rank:** Merge overlapping stories across all sources. Rank by `Impact x Breadth` (technical magnitude x affected developers/systems).
 - **Hard drops:** Clickbait, rumors, PR fluff without technical substance, funding/M&A news, hiring posts, opinion essays without new facts, ads, memes, and listicles.
-- **Primary sources only:** Every `Source:` must be a plain, direct primary URL (`https://...`)—official release note, tag/commit, CVE/advisory, paper, spec, or first-party engineering post. Never cite aggregators, news rewrites, Telegram/X/LinkedIn, or redirect links.
+- **Primary sources only:** Every `Source:` must be a plain, direct primary URL (`https://...`)—official release note, tag/commit, repository, CVE/advisory, paper, spec, or first-party engineering post. Never cite aggregators, news rewrites, Telegram/X/LinkedIn, or redirect links.
 - **Anti-hype check:** Claims of >5x speedups/gains, broken widely-trusted crypto/tech, consensus-breaking results, or single non-primary claims require the primary document plus **at least 2 independent credible confirmations**. Otherwise label `Unverified` or `Debunked` (with a short reason) or move it to `Skipped as hype`.
 
 ## Output Format
@@ -483,11 +513,14 @@ def fetch_html(url):
 
 
 total_posts = 0
+seen_channels = set()
+
 for raw_ch in channels:
     ch = re.sub(r"^https?://(?:t\.me|telegram\.me)/(?:s/)?", "", raw_ch.strip(), flags=re.I)
     ch = ch.lstrip("@").split("?")[0].strip("/")
-    if not ch:
+    if not ch or ch.lower() in seen_channels:
         continue
+    seen_channels.add(ch.lower())
 
     posts = {}
     before_id = None
@@ -575,6 +608,202 @@ if total_posts == 0:
 PY
 }
 
+fetch_trending_leads() {
+  python3 - "$TRENDING_LIMIT" "$DELAY_SEC" "${TRENDING_SOURCES[@]}" <<'PY'
+import html as html_lib
+import json
+import re
+import subprocess
+import sys
+import time
+from urllib.parse import urlparse
+
+limit = int(sys.argv[1])
+delay_sec = float(sys.argv[2])
+sources = sys.argv[3:]
+
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+req_count = 0
+
+
+def fetch_url(url):
+    global req_count
+    last_err = "unknown error"
+    for attempt in range(3):
+        if req_count > 0:
+            time.sleep(delay_sec if attempt == 0 else delay_sec * (attempt + 1))
+        req_count += 1
+
+        res = subprocess.run(
+            [
+                "curl", "-sSL",
+                "--connect-timeout", "10",
+                "--max-time", "25",
+                "-A", UA,
+                "-w", "\n__HTTP_CODE__:%{http_code}",
+                url,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            err_line = res.stderr.strip().splitlines()[-1] if res.stderr.strip() else "network error"
+            last_err = f"curl exit {res.returncode} ({err_line})"
+            continue
+
+        body, sep, code_str = res.stdout.rpartition("\n__HTTP_CODE__:")
+        code = int(code_str.strip()) if sep and code_str.strip().isdigit() else 0
+        if code == 200:
+            return body, None
+        last_err = f"HTTP {code}"
+        if code in (429, 500, 502, 503, 504):
+            continue
+        break
+    return "", last_err
+
+
+def clean_html_text(raw):
+    text = re.sub(r"<[^>]+>", " ", raw)
+    return re.sub(r"\s+", " ", html_lib.unescape(text)).strip()
+
+
+def parse_github_trending(raw_html):
+    items = []
+    articles = re.findall(r'<article[^>]*class="[^"]*Box-row[^"]*"[^>]*>(.*?)</article>', raw_html, re.S)
+    for art in articles:
+        m_repo = re.search(r'<h2[^>]*>.*?<a[^>]+href="/([^/"?#]+/[^/"?#]+)"', art, re.S)
+        if not m_repo:
+            continue
+        full_name = m_repo.group(1).strip()
+
+        m_desc = re.search(r"<p[^>]*>(.*?)</p>", art, re.S)
+        desc = clean_html_text(m_desc.group(1)) if m_desc else ""
+
+        m_lang = re.search(r'itemprop="programmingLanguage"[^>]*>(.*?)</span>', art, re.S)
+        lang = clean_html_text(m_lang.group(1)) if m_lang else ""
+
+        m_stars = re.search(r'href="/[^"]+/stargazers"[^>]*>(.*?)</a>', art, re.S)
+        stars = clean_html_text(m_stars.group(1)) if m_stars else ""
+
+        plain = clean_html_text(art)
+        m_gain = re.search(r"([\d,]+\s+stars\s+(?:today|this week|this month))", plain, re.I)
+        gained = m_gain.group(1) if m_gain else ""
+
+        items.append({
+            "full_name": full_name,
+            "url": f"https://github.com/{full_name}",
+            "desc": desc,
+            "lang": lang,
+            "stars": stars,
+            "gained": gained,
+        })
+    return items
+
+
+def parse_gitstock(raw_json, period):
+    try:
+        data = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return [], ""
+
+    snap_date = data.get("date", "")
+    raw_items = data.get("items") or (data.get("data") or {}).get("items") or []
+    period_label = {"daily": "today", "weekly": "this week", "monthly": "this month"}.get(period, period)
+
+    items = []
+    for it in raw_items:
+        owner = (it.get("owner") or "").strip()
+        repo = (it.get("repo") or "").strip()
+        if not owner or not repo:
+            continue
+        full_name = f"{owner}/{repo}"
+        url = (it.get("github_url") or f"https://github.com/{full_name}").strip()
+        desc = re.sub(r"\s+", " ", (it.get("description") or "")).strip()
+        lang = (it.get("language") or "").strip()
+        stars_val = it.get("stars")
+        gained_val = it.get("stars_gained")
+        stars = f"{stars_val:,}" if isinstance(stars_val, int) else str(stars_val or "")
+        gained = f"+{gained_val:,} stars {period_label}" if isinstance(gained_val, int) else ""
+
+        items.append({
+            "full_name": full_name,
+            "url": url,
+            "desc": desc,
+            "lang": lang,
+            "stars": stars,
+            "gained": gained,
+        })
+    return items, snap_date
+
+
+seen_repos = set()
+total_repos = 0
+
+for raw_url in sources:
+    src = raw_url.strip()
+    if not src:
+        continue
+    parsed = urlparse(src)
+    host = (parsed.netloc or "").lower()
+
+    if "gitstock.org" in host:
+        lower_src = src.lower()
+        if "monthly" in lower_src:
+            period = "monthly"
+        elif "weekly" in lower_src:
+            period = "weekly"
+        else:
+            period = "daily"
+        api_url = f"https://gitstock.org/api/v1/github/trending?period={period}"
+        body, err = fetch_url(api_url)
+        if err:
+            print(f"[WARN] gitstock.org ({period}): {err}", file=sys.stderr)
+            continue
+        items, snap_date = parse_gitstock(body, period)
+        label = f"GitStock ({period}" + (f", {snap_date}" if snap_date else "") + ")"
+    elif "github.com" in host:
+        body, err = fetch_url(src)
+        if err:
+            print(f"[WARN] {src}: {err}", file=sys.stderr)
+            continue
+        items = parse_github_trending(body)
+        label = f"GitHub Trending ({src})"
+    else:
+        print(f"[WARN] Unsupported trending source '{src}' (expected github.com or gitstock.org)", file=sys.stderr)
+        continue
+
+    kept = []
+    for it in items:
+        key = it["full_name"].lower()
+        if key in seen_repos:
+            continue
+        seen_repos.add(key)
+        kept.append(it)
+        if len(kept) >= limit:
+            break
+
+    print(f"[OK] {label}: {len(kept)} unique repos", file=sys.stderr)
+    if kept:
+        total_repos += len(kept)
+        print(f"### {label}")
+        for it in kept:
+            meta = []
+            if it["lang"]:
+                meta.append(it["lang"])
+            if it["stars"]:
+                meta.append(f"★ {it['stars']}")
+            if it["gained"]:
+                meta.append(it["gained"])
+            meta_str = f" ({', '.join(meta)})" if meta else ""
+            desc_str = f" — {it['desc']}" if it["desc"] else ""
+            print(f"- {it['full_name']}{meta_str}{desc_str} | {it['url']}")
+        print()
+
+if total_repos == 0:
+    print("(No trending repositories collected.)")
+PY
+}
+
 copy_to_clipboard() {
   local size
   size="$(wc -c < "$OUT")"
@@ -608,6 +837,12 @@ main() {
     printf '\n---\n<telegram_leads>\n' >> "$OUT"
     fetch_telegram_leads >> "$OUT"
     printf '</telegram_leads>\n' >> "$OUT"
+  fi
+
+  if [[ "$INCLUDE_TRENDING" -eq 1 && ${#TRENDING_SOURCES[@]} -gt 0 ]]; then
+    printf '\n---\n<trending_leads>\n' >> "$OUT"
+    fetch_trending_leads >> "$OUT"
+    printf '</trending_leads>\n' >> "$OUT"
   fi
 
   copy_to_clipboard
